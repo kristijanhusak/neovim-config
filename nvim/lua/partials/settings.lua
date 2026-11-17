@@ -197,7 +197,17 @@ vim.api.nvim_create_autocmd({ 'BufWritePost' }, {
 })
 
 vim.api.nvim_create_user_command('TermHl', function()
-  vim.api.nvim_open_term(0, {})
+  local buf = vim.api.nvim_get_current_buf()
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, {})
+  local chan = vim.api.nvim_open_term(buf, {})
+  vim.api.nvim_chan_send(chan, table.concat(lines, '\r\n'))
+  vim.defer_fn(function()
+    if vim.api.nvim_buf_is_valid(buf) then
+      vim.cmd('normal! G')
+    end
+  end, 50)
 end, { desc = 'Highlights ANSI termcodes in curbuf' })
 
 vim.filetype.add({
