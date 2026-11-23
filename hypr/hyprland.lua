@@ -59,6 +59,9 @@ hl.config({
     enable_swallow = true,
     swallow_regex = '^(kitty)$',
     vrr = 2,
+    -- Focus windows that ask for it (e.g. a browser opening a link from
+    -- another app). Opt out per app with a `focus_on_activate = false` rule.
+    focus_on_activate = true,
   },
 })
 
@@ -229,7 +232,6 @@ hl.window_rule({
     title = '^(Junction)$',
   },
   float = true,
-  focus_on_activate = true,
 })
 
 hl.window_rule({
