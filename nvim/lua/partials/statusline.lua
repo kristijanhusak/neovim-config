@@ -5,7 +5,6 @@ local statusline_group = vim.api.nvim_create_augroup('custom_statusline', { clea
 vim.o.statusline = '%{%v:lua.require("partials.statusline").setup()%}'
 local devicons_loaded, devicons = pcall(require, 'nvim-web-devicons')
 
-
 local c = {}
 
 local function get_workspace_name()
@@ -386,14 +385,85 @@ local function statusline_active(win_id)
   return table.concat(statusline_sections, '')
 end
 
+-- Git branch per folder, for agent sessions (their transcript file is outside
+-- the repo, so gitsigns has nothing). Read asynchronously, cached for 5 seconds.
+local branch_cache = {}
+
+local function folder_branch(cwd)
+  local entry = branch_cache[cwd]
+  local now = vim.uv.now()
+  if not entry or (now - entry.time > 5000 and not entry.pending) then
+    entry = entry or { branch = '' }
+    entry.time, entry.pending = now, true
+    branch_cache[cwd] = entry
+    vim.system({ 'git', '-C', cwd, 'branch', '--show-current' }, { text = true }, function(result)
+      entry.pending = false
+      local branch = result.code == 0 and vim.trim(result.stdout or '') or ''
+      if branch ~= entry.branch then
+        entry.branch = branch
+        vim.schedule(function()
+          vim.cmd.redrawstatus()
+        end)
+      end
+    end)
+  end
+  return entry.branch
+end
+
+--- Statusline of an agent chat window: mode, branch, the agent sections,
+--- workspace name and line info (the session file name is in the winbar). Nothing about the buffer itself.
+local function statusline_agent(win_id)
+  local winwidth = vim.api.nvim_win_get_width(win_id)
+  local agent_plugin = require('partials.custom_plugins.agent')
+  local agent = agent_plugin.statusline_parts()
+  local cwd = agent_plugin.session_cwd() or vim.fn.getcwd()
+  local branch = folder_branch(cwd)
+  -- sep() ends each section with %*, which falls back to StatusLineNC while the
+  -- prompt float has the focus (the transcript window isn't current then).
+  -- Use StatusLine for the gaps, so they look the same either way.
+  local function section(...)
+    local text = sep(...)
+    if text:sub(-2) == '%*' then
+      text = text:sub(1, -3) .. '%#StatusLine#'
+    end
+    return text
+  end
+  local sections = {
+    section(mode_statusline(winwidth <= 150), section_a),
+    section(with_icon(branch, ''), section_b, branch ~= ''),
+    section(agent.info, section_b, agent.info ~= ''),
+    section(agent.usage, section_b, agent.usage ~= ''),
+    section(agent.progress, section_b, agent.progress ~= ''),
+    '%=',
+    section(' ' .. statusline.cwd_folder, section_b_right, statusline.cwd_folder ~= ''),
+    -- Last section: no slant after it at the right edge.
+    section('%4l:%-3c', vim.tbl_extend('force', section_a_right, { no_after = true })),
+    '%<',
+  }
+  return table.concat(sections, '')
+end
+
 local function statusline_inactive()
   return [[ %f %m %= %y ]]
 end
 
+--- The focused window is `win_id`, or a float attached to it (like the agent
+--- prompt float over its transcript window).
+local function has_focus(win_id)
+  local current = tonumber(vim.g.actual_curwin or -1)
+  if current == win_id then
+    return true
+  end
+  local ok, config = pcall(vim.api.nvim_win_get_config, current)
+  return ok and config.relative == 'win' and config.win == win_id
+end
+
 function statusline.setup()
   local win_id = vim.api.nvim_get_current_win()
-  local focus = tonumber(vim.g.actual_curwin or -1) == win_id
-  if focus then
+  if has_focus(win_id) then
+    if vim.b.agent_session then
+      return statusline_agent(win_id)
+    end
     return statusline_active(win_id)
   end
   return statusline_inactive()

@@ -96,11 +96,18 @@ export BAT_THEME="ansi"
 export KEYTIMEOUT=1
 export ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=248'
 
-[ -f ~/.zsh_secret ] && source ~/.zsh_secret
+# Claude Code runs its commands with a snapshot of this shell ($CLAUDECODE is
+# set there). It gets no secrets and no ssh agent from here: the Neovim agent
+# plugin hands those out on request (request_env), after asking.
+if [ -z "$CLAUDECODE" ]; then
+  [ -f ~/.zsh_secret ] && source ~/.zsh_secret
+fi
 
 eval "$(fnm env)"
 
-eval $(keychain --eval --quiet --immediate ~/.ssh/id_rsa)
+if [ -z "$CLAUDECODE" ]; then
+  eval $(keychain --eval --quiet --immediate ~/.ssh/id_rsa)
+fi
 
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd sync_nvim_colorscheme_bg
