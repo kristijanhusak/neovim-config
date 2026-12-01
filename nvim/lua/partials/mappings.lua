@@ -142,7 +142,7 @@ vim.keymap.set('x', 'gs', ':s/')
 vim.keymap.set('n', '<leader>M', ':make<CR>', { silent = true, desc = 'Make' })
 
 -- Taken from https://gist.github.com/romainl/c0a8b57a36aec71a986f1120e1931f20
-for _, char in ipairs({ '_', '.', ':', ',', ';', '<bar>', '/', '<bslash>', '*', '+', '-', '#' }) do
+for _, char in ipairs({ '_', '.', ':', ',', ';', '<bar>', '/', '<bslash>', '*', '+', '-', '#', '~', '=' }) do
   vim.keymap.set('x', 'i' .. char, ':<C-u>normal! T' .. char .. 'vt' .. char .. '<CR>')
   vim.keymap.set('o', 'i' .. char, ':normal vi' .. char .. '<CR>')
   vim.keymap.set('x', 'a' .. char, ':<C-u>normal! F' .. char .. 'vf' .. char .. '<CR>')
