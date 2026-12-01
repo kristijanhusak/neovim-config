@@ -2,7 +2,6 @@
 
 local Client = require('partials.custom_plugins.agent.acp')
 local Chat = require('partials.custom_plugins.agent.chat')
-local Log = require('partials.custom_plugins.agent.log')
 local config = require('partials.custom_plugins.agent.config')
 local envgrant = require('partials.custom_plugins.agent.envgrant')
 local format = require('partials.custom_plugins.agent.format')
@@ -17,6 +16,9 @@ local M = {}
 local sessions = {}
 local next_key = 1
 local last_key = nil
+
+-- Lines of the agent's stderr kept for the error message when it exits.
+local stderr_tail_lines = 10
 
 ---@class agent.Session
 local Session = {}
@@ -101,14 +103,12 @@ function M.start(opts)
   -- A resumed session shows its last known context usage right away.
   self.usage = usage_store.session(opts.id)
 
-  -- An existing file keeps its format; new sessions use the profile's.
-  self.format = format.for_file(opts.file) or format.for_profile(opts.profile)
+  self.format = format.for_file(opts.file) or format.default()
   self.chat = Chat.new(self, opts.file)
   if not opts.file and opts.title then
     -- The session's name, given when it started: used for the file on the first prompt.
     self.chat:rename(opts.title)
   end
-  self.log = Log.new(self)
   self.turns = self.chat:count_turns()
   M.focus(self)
   self:connect()
@@ -138,6 +138,7 @@ end
 --- Spawn the agent and create (or reattach to) the ACP session.
 function Session:connect()
   self.status = 'starting'
+  self.stderr_tail = {}
   self:redraw()
 
   local client, err = Client.new({
@@ -154,10 +155,20 @@ function Session:connect()
     end,
     on_stderr = function(data)
       -- Debug output; problems worth showing come as notices in the transcript.
-      self.log:stderr(data)
+      -- The last lines are kept: they say why, when the agent exits.
+      for line in data:gmatch('[^\r\n]+') do
+        table.insert(self.stderr_tail, line)
+      end
+      while #self.stderr_tail > stderr_tail_lines do
+        table.remove(self.stderr_tail, 1)
+      end
     end,
     on_exit = function(code)
-      self:fail(('agent exited with code %s, see :Agent log'):format(code))
+      local message = ('agent exited with code %s'):format(code)
+      if #self.stderr_tail > 0 then
+        message = ('%s. Its last output:\n%s'):format(message, table.concat(self.stderr_tail, '\n'))
+      end
+      self:fail(message)
     end,
   })
   if not client then
@@ -187,10 +198,6 @@ function Session:connect()
       params.sessionId = self.id
       method = capabilities.loadSession and 'session/load' or 'session/resume'
       self.replay = method == 'session/load' and {} or nil
-      if self.replay then
-        -- The replay brings the whole history again; the log is rebuilt from it.
-        self.log:reset()
-      end
     end
 
     client:request(method, params, function(session_err, result)
@@ -215,9 +222,10 @@ function Session:fail(message)
   self.status = 'error'
   self.waiting = false
   envgrant.clear(self)
+  -- Commands allowed for the session (permission.lua) end with it.
+  self.command_grants = nil
   question.cancel(self.key)
   self.chat:stop_spinner()
-  self.log:error(message)
   vim.notify('Agent: ' .. message, vim.log.levels.ERROR)
   self:redraw()
 end
@@ -226,6 +234,8 @@ end
 function Session:disconnect()
   self:cancel()
   envgrant.clear(self)
+  -- Commands allowed for the session (permission.lua) end with it.
+  self.command_grants = nil
   if self.client then
     self.client:stop()
     self.client = nil
@@ -309,7 +319,6 @@ function Session:run_turn(text)
   self.reply_text = {}
   local time = self.format.now()
   self.chat:append_block(('%s\n\n%s'):format(self.format.heading('You', time), text))
-  self.log:user(text)
   self.chat:append_block(self.format.heading(self.profile.title or self.profile_name, time))
   self.turns = self.turns + 1
   self.status = 'running'
@@ -332,10 +341,8 @@ function Session:run_turn(text)
     self.chat:finish_stream()
     if err then
       self.chat:append_block(self.format.aside(('error: %s'):format(err.message or vim.inspect(err))))
-      self.log:note(('**Error:** %s'):format(err.message or vim.inspect(err)))
     elseif result and result.stopReason ~= 'end_turn' then
       self.chat:append_block(self.format.aside(result.stopReason))
-      self.log:note(('_(%s)_'):format(result.stopReason))
     end
     self.chat:save()
     usage_store.flush()
@@ -364,56 +371,17 @@ end
 -- Messages from the agent
 -- ---------------------------------------------------------------------------
 
---- Feed an update to the log (live or replayed).
-function Session:log_update(update, call)
-  local kind = update.sessionUpdate
-  local text = update.content and update.content.type == 'text' and update.content.text or nil
-  if kind == 'user_message_chunk' then
-    self.log:user(text)
-  elseif kind == 'agent_message_chunk' then
-    self.log:agent(text)
-  elseif kind == 'agent_thought_chunk' then
-    self.log:thought(text)
-  elseif kind == 'tool_call' or kind == 'tool_call_update' then
-    -- The first event often has only a generic title ("Terminal") and no input;
-    -- the real title and input follow in an update. Log the call once its input
-    -- is known, or at the latest when it finishes.
-    local done = update.status == 'completed' or update.status == 'failed'
-    local has_input = type(call.rawInput) == 'table' and next(call.rawInput) ~= nil
-    if not call.logged and (has_input or done) then
-      call.logged = true
-      self.log:tool_call(call)
-    end
-    if done then
-      self.log:tool_update(call, update)
-    end
-  elseif kind == 'plan' then
-    local entries = vim.tbl_map(function(entry)
-      local mark = entry.status == 'completed' and 'x' or entry.status == 'in_progress' and '~' or ' '
-      return ('- [%s] %s'):format(mark, entry.content)
-    end, update.entries or {})
-    table.insert(entries, 1, '**Plan**')
-    self.log:note(table.concat(entries, '\n'))
-  end
-end
-
 function Session:handle_update(update)
   local kind = update.sessionUpdate
 
-  -- Tool calls arrive as a call plus updates; keep the merged state (also on replay).
+  -- Tool calls arrive as a call plus updates, which often leave out the title
+  -- and kind: keep those per call (not its input or content: an edit holds
+  -- the whole old and new file).
   local call = nil
-  if kind == 'tool_call' then
-    call = update
+  if kind == 'tool_call' or kind == 'tool_call_update' then
+    local known = self.tool_calls[update.toolCallId] or {}
+    call = { title = update.title or known.title, kind = update.kind or known.kind }
     self.tool_calls[update.toolCallId] = call
-  elseif kind == 'tool_call_update' then
-    call = vim.tbl_extend('force', self.tool_calls[update.toolCallId] or {}, update)
-    self.tool_calls[update.toolCallId] = call
-  end
-  self:log_update(update, call)
-  -- A finished call is in the log: keep only what a late duplicate update
-  -- needs, not its input and content (an edit holds the whole old and new file).
-  if call and (update.status == 'completed' or update.status == 'failed') then
-    self.tool_calls[update.toolCallId] = { logged = call.logged, title = call.title, kind = call.kind }
   end
 
   if self.replay then
@@ -520,7 +488,7 @@ function Session:apply_replay(messages)
       if message.role == 'user' then
         self.chat:append_block(self.format.heading('You (native)') .. '\n\n' .. vim.trim(message.text))
       else
-        local reply = table.concat(format.convert(self.format, vim.trim(message.text)), '\n')
+        local reply = table.concat(self.format.convert(vim.trim(message.text)), '\n')
         self.chat:append_block(self.format.heading(self.profile.title .. ' (native)') .. '\n\n' .. reply)
       end
     end
@@ -537,7 +505,7 @@ end
 
 --- Short description of what the agent is doing, nil when idle.
 --- Short status word for the spinner and the statusline. Never any tool
---- details (those are in `:Agent log`), so nothing after it jumps around.
+--- details, so nothing after it jumps around.
 function Session:activity()
   if self.waiting then
     return 'Waiting for you'

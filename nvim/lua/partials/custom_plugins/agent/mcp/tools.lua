@@ -36,7 +36,7 @@ end
 
 --- A buffer the read-only tools may show the agent: a named file (no
 --- 'buftype') that isn't a session transcript. Terminals (their scrollback),
---- help, the log and other sessions' transcripts (maybe another account's)
+--- help and other sessions' transcripts (maybe another account's)
 --- are never read out.
 local function is_file_buffer(buf)
   return vim.api.nvim_buf_is_valid(buf)
@@ -382,7 +382,6 @@ tool(
             and ('Allowed %s %s'):format(list, scope == 'turn' and 'for this turn' or 'for the session')
           or ('Refused %s'):format(list)
         session.chat:append_block(session.format.decision(decision, 'Environment request', ''))
-        session.log:note(('> **%s** · Environment request'):format(decision))
         if not scope then
           return done('The user did not allow ' .. list, true)
         end
@@ -516,8 +515,6 @@ tool(
     end
     check_access(path, session, 'open', function()
       local win = get_editor_win()
-      -- The chat float would cover the file.
-      require('partials.custom_plugins.agent.chat').hide_float_over(win)
       vim.api.nvim_win_call(win, function()
         vim.cmd.edit(vim.fn.fnameescape(path))
       end)
@@ -558,7 +555,6 @@ tool(
     end, args.items or {})
     vim.fn.setqflist({}, ' ', { title = args.title or 'Agent', items = items })
     local win = get_editor_win()
-    require('partials.custom_plugins.agent.chat').hide_float_over(win)
     vim.api.nvim_win_call(win, function()
       vim.cmd('botright copen')
     end)

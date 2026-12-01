@@ -410,34 +410,25 @@ local function folder_branch(cwd)
   return entry.branch
 end
 
---- Statusline of an agent chat window: mode, branch, the agent sections,
---- workspace name and line info (the session file name is in the winbar). Nothing about the buffer itself.
+--- Statusline of an agent chat (transcript or prompt focused; chat tabs use
+--- the global statusline): mode, branch, the agent sections, workspace name
+--- and line info (the session file name is in the winbar). Nothing about the buffer itself.
 local function statusline_agent(win_id)
   local winwidth = vim.api.nvim_win_get_width(win_id)
   local agent_plugin = require('partials.custom_plugins.agent')
   local agent = agent_plugin.statusline_parts()
   local cwd = agent_plugin.session_cwd() or vim.fn.getcwd()
   local branch = folder_branch(cwd)
-  -- sep() ends each section with %*, which falls back to StatusLineNC while the
-  -- prompt float has the focus (the transcript window isn't current then).
-  -- Use StatusLine for the gaps, so they look the same either way.
-  local function section(...)
-    local text = sep(...)
-    if text:sub(-2) == '%*' then
-      text = text:sub(1, -3) .. '%#StatusLine#'
-    end
-    return text
-  end
   local sections = {
-    section(mode_statusline(winwidth <= 150), section_a),
-    section(with_icon(branch, ''), section_b, branch ~= ''),
-    section(agent.info, section_b, agent.info ~= ''),
-    section(agent.usage, section_b, agent.usage ~= ''),
-    section(agent.progress, section_b, agent.progress ~= ''),
+    sep(mode_statusline(winwidth <= 150), section_a),
+    sep(with_icon(branch, ''), section_b, branch ~= ''),
+    sep(agent.info, section_b, agent.info ~= ''),
+    sep(agent.usage, section_b, agent.usage ~= ''),
+    sep(agent.progress, section_b, agent.progress ~= ''),
     '%=',
-    section(' ' .. statusline.cwd_folder, section_b_right, statusline.cwd_folder ~= ''),
+    sep(' ' .. statusline.cwd_folder, section_b_right, statusline.cwd_folder ~= ''),
     -- Last section: no slant after it at the right edge.
-    section('%4l:%-3c', vim.tbl_extend('force', section_a_right, { no_after = true })),
+    sep('%4l:%-3c', vim.tbl_extend('force', section_a_right, { no_after = true })),
     '%<',
   }
   return table.concat(sections, '')
@@ -447,15 +438,8 @@ local function statusline_inactive()
   return [[ %f %m %= %y ]]
 end
 
---- The focused window is `win_id`, or a float attached to it (like the agent
---- prompt float over its transcript window).
 local function has_focus(win_id)
-  local current = tonumber(vim.g.actual_curwin or -1)
-  if current == win_id then
-    return true
-  end
-  local ok, config = pcall(vim.api.nvim_win_get_config, current)
-  return ok and config.relative == 'win' and config.win == win_id
+  return tonumber(vim.g.actual_curwin or -1) == win_id
 end
 
 function statusline.setup()

@@ -7,8 +7,6 @@
 --   :Agent mode|model|effort [value]   switch mode / model / effort
 --   :Agent config       pick any option the agent exposes
 --   :Agent history      pick a previous prompt
---   :Agent log          full event log (tool calls, outputs, thoughts)
---   :Agent native       continue the session in the agent's own CLI
 --   :Agent resume       reopen a session from its transcript file
 --   :Agent sessions     pick one of the running sessions and show its chat
 --   :Agent plan         jump to the latest plan in the transcript (again: the one before)
@@ -89,7 +87,7 @@ function actions.new(name)
   end)
 end
 
---- Header fields of a session file (frontmatter or `#+keyword:` lines), nil
+--- Header fields of a session file (its `#+keyword:` lines), nil
 --- for anything that isn't one.
 local function read_frontmatter(file)
   local fmt = format.for_file(file)
@@ -114,8 +112,8 @@ local function resume_file(file)
     return notify('not a session file: ' .. file, vim.log.levels.ERROR)
   end
   -- The header is text in a file anyone could have written. The id is passed
-  -- to the agent and to its CLI (`claude --resume <id>`), where a value like
-  -- `--dangerously-skip-permissions` would be read as a flag.
+  -- to the agent: only plain id characters (an id like
+  -- `--dangerously-skip-permissions` would be a flag on a command line).
   if not fields.session_id:match('^%w[%w_.:-]*$') then
     return notify('invalid session_id in ' .. file, vim.log.levels.ERROR)
   end
@@ -350,14 +348,6 @@ actions.rename = with_session(function(s, name)
   vim.ui.input({ prompt = 'Rename session: ', default = current }, apply)
 end)
 
-actions.log = with_session(function(s)
-  s.log:open()
-end)
-
-actions.native = with_session(function(s)
-  require('partials.custom_plugins.agent.native').open(s)
-end)
-
 actions.close = with_session(function(s)
   s:close()
 end)
@@ -532,16 +522,6 @@ function M.statusline_parts()
     parts[key] = text:gsub('%%', '%%%%')
   end
   return parts
-end
-
---- Statusline of the chat float when the user has no global 'statusline':
---- the three parts joined.
-function M.statusline()
-  local parts = M.statusline_parts()
-  local shown = vim.tbl_filter(function(text)
-    return text ~= ''
-  end, { parts.info, parts.usage, parts.progress })
-  return ' ' .. table.concat(shown, ' · ')
 end
 
 --- Winbar of a transcript window: the session file name.

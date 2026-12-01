@@ -1,8 +1,10 @@
--- Chat UI of a session:
---   * transcript: the session file (markdown or org, see format/), read-only,
---     agent output is appended to it
---   * prompt: small scratch buffer where the user types, in a float pinned to
---     the bottom of the transcript window (so the chat looks like one window)
+-- Chat UI of a session, in a tab:
+--   * transcript: the session file (org, see format/), read-only, agent
+--     output is appended to it
+--   * prompt: small scratch buffer where the user types, in a split below
+--     the transcript
+-- A tab that shows a chat uses the global statusline ('laststatus' 3), so the
+-- two windows share one statusline; other tabs keep the user's 'laststatus'.
 
 local config = require('partials.custom_plugins.agent.config')
 local history = require('partials.custom_plugins.agent.history')
@@ -11,9 +13,6 @@ local Chat = {}
 Chat.__index = Chat
 
 local ns = vim.api.nvim_create_namespace('agent_chat')
--- Blank virtual lines after the transcript, as tall as the prompt float, so the
--- last lines can be scrolled above the float instead of hiding behind it.
-local pad_ns = vim.api.nvim_create_namespace('agent_chat_padding')
 local spinner_frames = { '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' }
 
 ---@param file? string Existing session file (when resuming)
@@ -39,9 +38,6 @@ function Chat.new(session, file)
   vim.bo[self.buf].undolevels = -1
   vim.bo[self.buf].bufhidden = 'hide'
   vim.bo[self.buf].filetype = session.format.filetype
-  if session.format.highlight then
-    session.format.highlight(self.buf)
-  end
   vim.b[self.buf].agent_session = session.key
 
   self.prompt_buf = vim.api.nvim_create_buf(false, true)
@@ -51,9 +47,6 @@ function Chat.new(session, file)
   vim.b[self.prompt_buf].agent_session = session.key
   -- `:w` (and every mapping that runs it) sends the prompt, see BufWriteCmd below.
   vim.bo[self.prompt_buf].buftype = 'acwrite'
-  if session.format.highlight then
-    session.format.highlight(self.prompt_buf)
-  end
 
   self:set_keymaps()
   self:start_prompt_lsp()
@@ -85,6 +78,52 @@ function Chat:start_prompt_lsp()
 end
 
 -- ---------------------------------------------------------------------------
+-- Global statusline in chat tabs
+-- ---------------------------------------------------------------------------
+
+--- The user's 'laststatus', kept while a chat tab has it set to 3.
+local saved_laststatus = nil
+
+--- Whether the current tab shows a chat: a normal window with a transcript or prompt.
+local function is_chat_tab()
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if vim.api.nvim_win_get_config(win).relative == '' and vim.b[buf].agent_session then
+      return true
+    end
+  end
+  return false
+end
+
+--- 'laststatus' 3 in a chat tab, the user's own value in any other tab.
+local function update_laststatus()
+  if is_chat_tab() then
+    saved_laststatus = saved_laststatus or vim.o.laststatus
+    if vim.o.laststatus ~= 3 then
+      vim.o.laststatus = 3
+    end
+  elseif saved_laststatus then
+    vim.o.laststatus = saved_laststatus
+    saved_laststatus = nil
+  end
+end
+
+local laststatus_group = vim.api.nvim_create_augroup('kris_agent_chat_laststatus', { clear = true })
+-- Entering a tab or window, or showing a buffer: right away, so the tab is
+-- drawn with the right value.
+vim.api.nvim_create_autocmd({ 'TabEnter', 'WinEnter', 'BufWinEnter' }, {
+  group = laststatus_group,
+  callback = update_laststatus,
+})
+-- A window closes or a buffer leaves one: once it is gone.
+vim.api.nvim_create_autocmd({ 'WinClosed', 'BufWinLeave' }, {
+  group = laststatus_group,
+  callback = function()
+    vim.schedule(update_laststatus)
+  end,
+})
+
+-- ---------------------------------------------------------------------------
 -- Windows
 -- ---------------------------------------------------------------------------
 
@@ -96,148 +135,9 @@ local function is_valid_win(win)
   return win ~= nil and vim.api.nvim_win_is_valid(win)
 end
 
--- ---------------------------------------------------------------------------
--- Float layout (config `layout = 'float'`): one float shared by all sessions.
--- It shows one transcript at a time; opening another chat swaps its buffer.
--- ---------------------------------------------------------------------------
-
----@type integer?
-local float_win = nil
-
-local function float_layout()
-  return config.options.layout == 'float'
-end
-
-local function float_valid()
-  return is_valid_win(float_win)
-end
-
---- Session whose transcript the float shows, nil when none.
-local function float_session()
-  if not float_valid() then
-    return nil
-  end
-  local key = vim.b[vim.api.nvim_win_get_buf(float_win)].agent_session
-  return key and require('partials.custom_plugins.agent.session').get(key)
-end
-
-local function float_title(buf)
-  local name = vim.fs.basename(vim.api.nvim_buf_get_name(buf))
-  return ' ' .. (name ~= '' and name or 'new session') .. ' '
-end
-
---- Centered, `float.chat` of the editor. The size given to nvim_open_win()
---- leaves out the border (2) and the statusline (1).
-local function float_config(buf)
-  local size = config.options.float.chat
-  local columns, lines = vim.o.columns, vim.o.lines - vim.o.cmdheight
-  local width = math.max(20, math.floor(columns * size.width) - 2)
-  local height = math.max(5, math.floor(lines * size.height) - 3)
-  return {
-    relative = 'editor',
-    width = width,
-    height = height,
-    row = math.floor((lines - height - 3) / 2),
-    col = math.floor((columns - width - 2) / 2),
-    border = 'rounded',
-    title = float_title(buf),
-    title_pos = 'center',
-    -- Below the prompt float (40) and question floats (50).
-    zindex = 30,
-  }
-end
-
---- Statusline of the float: the user's own when set, otherwise the plugin's.
-local function float_statusline()
-  if vim.go.statusline ~= '' then
-    return vim.go.statusline
-  end
-  return "%{%v:lua.require'partials.custom_plugins.agent'.statusline()%}"
-end
-
---- Hide the float, whichever session it shows.
-local function close_float()
-  local shown = float_session()
-  if shown then
-    shown.chat:close()
-  elseif float_valid() then
-    local win = float_win
-    float_win = nil
-    pcall(vim.api.nvim_win_close, win, true)
-  end
-  float_win = nil
-end
-
---- Hide the float when it covers `win` (a window the agent opens something in).
-function Chat.hide_float_over(win)
-  if float_valid() and vim.api.nvim_win_get_tabpage(float_win) == vim.api.nvim_win_get_tabpage(win) then
-    close_float()
-  end
-end
-
-local float_group = vim.api.nvim_create_augroup('kris_agent_chat_float', { clear = true })
-
--- A file opened in the float (:edit, gf...) goes to a normal window instead.
-vim.api.nvim_create_autocmd('BufWinEnter', {
-  group = float_group,
-  callback = function(event)
-    if vim.api.nvim_get_current_win() ~= float_win or vim.b[event.buf].agent_session then
-      return
-    end
-    vim.schedule(function()
-      if not (float_valid() and vim.api.nvim_win_get_buf(float_win) == event.buf) then
-        return
-      end
-      local cursor = vim.api.nvim_win_get_cursor(float_win)
-      close_float()
-      -- Closing the float focuses a normal window; if not, the first one of the tab.
-      local win = vim.api.nvim_get_current_win()
-      if vim.api.nvim_win_get_config(win).relative ~= '' then
-        win = vim.fn.win_getid(1)
-        vim.api.nvim_set_current_win(win)
-      end
-      vim.api.nvim_win_set_buf(win, event.buf)
-      pcall(vim.api.nvim_win_set_cursor, win, cursor)
-    end)
-  end,
-})
-
-vim.api.nvim_create_autocmd('VimResized', {
-  group = float_group,
-  callback = function()
-    if float_valid() then
-      vim.api.nvim_win_set_config(float_win, float_config(vim.api.nvim_win_get_buf(float_win)))
-      local shown = float_session()
-      if shown then
-        shown.chat:place_prompt()
-      end
-    end
-  end,
-})
-
--- A new session file, or a renamed one: update the title.
-vim.api.nvim_create_autocmd('BufFilePost', {
-  group = float_group,
-  callback = function(event)
-    if float_valid() and vim.api.nvim_win_get_buf(float_win) == event.buf then
-      vim.api.nvim_win_set_config(float_win, { title = float_title(event.buf), title_pos = 'center' })
-    end
-  end,
-})
-
---- The float for this chat: reuse it (taking it from the chat it shows), or open it.
-function Chat:take_float()
-  local shown = float_session()
-  if shown and shown ~= self.session then
-    shown.chat:release_window()
-  end
-  if float_valid() then
-    vim.api.nvim_win_set_config(float_win, { title = float_title(self.buf), title_pos = 'center' })
-    return float_win
-  end
-  float_win = vim.api.nvim_open_win(self.buf, false, float_config(self.buf))
-  vim.wo[float_win].winhighlight = 'NormalFloat:Normal'
-  return float_win
+--- Whether the prompt split is open (and still shows the prompt).
+function Chat:prompt_is_open()
+  return is_valid_win(self.prompt_win) and vim.api.nvim_win_get_buf(self.prompt_win) == self.prompt_buf
 end
 
 --- A window showing a file or a terminal is kept, the chat opens in a new tab instead.
@@ -261,9 +161,6 @@ end
 --- Pick the window for the transcript: another chat's window, the current
 --- window, or a new tab when the current window shows a file.
 function Chat:take_window()
-  if float_layout() then
-    return self:take_float()
-  end
   local current_win = vim.api.nvim_get_current_win()
   local current_buf = vim.api.nvim_win_get_buf(current_win)
 
@@ -290,148 +187,86 @@ function Chat:take_window()
   return current_win
 end
 
---- Rows of the window's text area. nvim_win_get_height() counts the winbar
---- row too; getwininfo() reports it separately.
-local function text_height(win)
-  return vim.fn.getwininfo(win)[1].height
-end
-
---- Float config of the prompt: the bottom rows of the transcript window, full width.
---- `relative = 'win'` rows count from the top of the text area (below the winbar).
-function Chat:prompt_float_config()
-  local height = config.options.prompt_height
-  return {
-    relative = 'win',
-    win = self.win,
-    anchor = 'SW',
-    row = text_height(self.win),
-    col = 0,
-    width = vim.api.nvim_win_get_width(self.win),
-    height = height,
-    -- Only a line on top, to separate it from the transcript.
-    border = { '', '─', '', '', '', '', '', '' },
-    -- Below question floats (zindex 50).
-    zindex = 40,
-  }
-end
-
---- Rows the prompt float covers at the bottom of the transcript window.
-local function prompt_rows()
-  return config.options.prompt_height + 1
-end
-
---- Cap 'scrolloff' of the transcript window (window-local, this buffer only) so
---- the last line can stay right above the prompt float. With a larger value,
---- Neovim would scroll back and hide the last lines under the float whenever
---- fewer rows than 'scrolloff' are visible above it (small windows).
-function Chat:fit_scrolloff()
-  if not self:is_open() then
-    return
-  end
-  local above = text_height(self.win) - prompt_rows()
-  local wanted = is_valid_win(self.prompt_win) and math.min(vim.go.scrolloff, above - 1, prompt_rows())
-    or vim.go.scrolloff
-  vim.wo[self.win][0].scrolloff = math.max(0, wanted)
-end
-
---- Keep blank virtual lines after the last line while the prompt float is open.
-function Chat:update_padding()
-  vim.api.nvim_buf_clear_namespace(self.buf, pad_ns, 0, -1)
-  if not is_valid_win(self.prompt_win) then
-    return
-  end
-  local lines = {}
-  for _ = 1, prompt_rows() do
-    table.insert(lines, { { '', '' } })
-  end
-  local last = vim.api.nvim_buf_line_count(self.buf) - 1
-  vim.api.nvim_buf_set_extmark(self.buf, pad_ns, last, 0, { virt_lines = lines })
-end
-
---- Fit the prompt float to the transcript window again (after a resize).
-function Chat:place_prompt()
-  if self:is_open() and is_valid_win(self.prompt_win) then
-    vim.api.nvim_win_set_config(self.prompt_win, self:prompt_float_config())
-    self:fit_scrolloff()
-    -- Before WinScrolled sees the new size, so it doesn't stop following.
-    self:keep_following()
+--- Close `win`. The last window can't be closed: it gets an empty buffer.
+local function close_win(win)
+  if not pcall(vim.api.nvim_win_close, win, true) then
+    vim.api.nvim_win_call(win, vim.cmd.enew)
   end
 end
 
---- Close the prompt float (the draft stays in the prompt buffer).
+--- Close the prompt split (the draft stays in the prompt buffer).
 function Chat:close_prompt()
-  if is_valid_win(self.prompt_win) then
-    pcall(vim.api.nvim_win_close, self.prompt_win, true)
+  if self.prompt_group then
+    pcall(vim.api.nvim_del_augroup_by_id, self.prompt_group)
+    self.prompt_group = nil
+  end
+  if self:prompt_is_open() then
+    close_win(self.prompt_win)
   end
   self.prompt_win = nil
-  if self.float_group then
-    pcall(vim.api.nvim_del_augroup_by_id, self.float_group)
-    self.float_group = nil
-  end
-  self:update_padding()
-  self:fit_scrolloff()
 end
 
---- Open the prompt float over the bottom of the transcript window, and keep it
---- there: follow resizes, close it when the transcript leaves the window.
+--- Open the prompt in a split below the transcript window, and keep track of
+--- both: close the prompt when the transcript leaves its window, follow the
+--- end of the transcript while the user stays there.
 function Chat:open_prompt()
-  self.prompt_win = vim.api.nvim_open_win(self.prompt_buf, false, self:prompt_float_config())
+  self.prompt_win = vim.api.nvim_open_win(self.prompt_buf, false, {
+    split = 'below',
+    win = self.win,
+    height = config.options.prompt_height,
+  })
+  -- `[0]` = local to this buffer in this window, like :setlocal
   local wo = vim.wo[self.prompt_win][0]
   wo.number = false
   wo.relativenumber = false
   wo.signcolumn = 'no'
   wo.wrap = true
-  wo.winhighlight = 'NormalFloat:Normal,FloatBorder:WinSeparator'
-  self:update_padding()
-  self:fit_scrolloff()
+  -- Keeps its height when other windows are resized or equalized.
+  wo.winfixheight = true
 
-  local group = vim.api.nvim_create_augroup('kris_agent_float_' .. self.prompt_buf, { clear = true })
-  self.float_group = group
-  vim.api.nvim_create_autocmd({ 'WinResized', 'VimResized' }, {
-    group = group,
-    callback = function()
-      self:place_prompt()
-    end,
-  })
-  -- The transcript window closes, or shows another buffer: take the prompt away too.
-  vim.api.nvim_create_autocmd('WinClosed', {
-    group = group,
-    pattern = tostring(self.win),
-    callback = function()
-      self:close_prompt()
-    end,
-  })
-  vim.api.nvim_create_autocmd({ 'BufWinLeave', 'QuitPre' }, {
+  local group = vim.api.nvim_create_augroup('kris_agent_prompt_win_' .. self.prompt_buf, { clear = true })
+  self.prompt_group = group
+  -- `:q` in the transcript: close the prompt first, so `:q` closes the tab
+  -- (or Neovim) instead of leaving the prompt behind.
+  vim.api.nvim_create_autocmd('QuitPre', {
     group = group,
     buffer = self.buf,
     callback = function()
-      self:close_prompt()
+      if vim.api.nvim_get_current_win() == self.win then
+        self:close_prompt()
+      end
     end,
   })
-  -- The transcript's statusline counts the prompt's focus as its own (see
-  -- statusline.lua), but a window switch only redraws the statuslines of the
-  -- window left and the window entered. Coming from (or going to) a window
-  -- other than the transcript, redraw it by hand.
-  vim.api.nvim_create_autocmd({ 'WinEnter', 'WinLeave' }, {
+  -- The transcript window closes, or shows another buffer: take the prompt
+  -- away too (once that is done: the layout can't change in these events).
+  local function check_transcript()
+    vim.schedule(function()
+      if self.prompt_group == group and not self:is_open() then
+        self:close_prompt()
+      end
+    end)
+  end
+  vim.api.nvim_create_autocmd('WinClosed', { group = group, pattern = tostring(self.win), callback = check_transcript })
+  vim.api.nvim_create_autocmd('BufWinLeave', { group = group, buffer = self.buf, callback = check_transcript })
+  -- The prompt split itself was closed (e.g. `:q` in it): the chat stays,
+  -- `i` in the transcript opens the prompt again.
+  vim.api.nvim_create_autocmd('WinClosed', {
     group = group,
-    buffer = self.prompt_buf,
+    pattern = tostring(self.prompt_win),
     callback = function()
-      -- After the switch: on WinLeave the new window isn't current yet.
       vim.schedule(function()
-        if self:is_open() then
-          vim.api.nvim__redraw({ win = self.win, statusline = true })
+        if self.prompt_group == group and not self:prompt_is_open() then
+          self:close_prompt()
         end
       end)
     end,
   })
-  -- A motion (G, j, a search...) that puts the cursor under the float scrolls it
-  -- into view. Moving away from the end stops following new text, `G` follows again.
+  -- Moving away from the end stops following new text, `G` follows again.
   vim.api.nvim_create_autocmd('CursorMoved', {
     group = group,
     buffer = self.buf,
     callback = function()
-      if vim.api.nvim_get_current_win() == self.win and is_valid_win(self.prompt_win) then
-        self:reveal_line(vim.api.nvim_win_get_cursor(self.win)[1])
+      if vim.api.nvim_get_current_win() == self.win then
         self:update_follow()
       end
     end,
@@ -442,38 +277,21 @@ function Chat:open_prompt()
     pattern = tostring(self.win),
     callback = function()
       self:update_follow()
-      if not self.follow and self:is_open() then
-        self:cursor_above_prompt()
-      end
-    end,
-  })
-  -- The prompt float itself was closed (e.g. :q in it).
-  vim.api.nvim_create_autocmd('WinClosed', {
-    group = group,
-    pattern = tostring(self.prompt_win),
-    callback = function()
-      vim.schedule(function()
-        if self.prompt_win and not is_valid_win(self.prompt_win) then
-          self:close_prompt()
-        end
-      end)
     end,
   })
 end
 
 function Chat:open()
-  -- The float belongs to one tab: from another tab, close it and open it here.
-  if float_valid() and vim.api.nvim_win_get_tabpage(float_win) ~= vim.api.nvim_get_current_tabpage() then
-    close_float()
-  end
-
   -- Already visible (possibly in another tab): jump to it.
-  if self:is_open() and is_valid_win(self.prompt_win) then
+  if self:is_open() and self:prompt_is_open() then
     vim.api.nvim_set_current_win(self.prompt_win)
     return
   end
 
-  if not self:is_open() then
+  if self:is_open() then
+    -- Only the prompt was closed: open it again, in the chat's tab.
+    vim.api.nvim_set_current_win(self.win)
+  else
     self.win = self:take_window()
     vim.api.nvim_win_set_buf(self.win, self.buf)
     -- `[0]` = local to this buffer in this window, like :setlocal
@@ -483,35 +301,24 @@ function Chat:open()
     wo.number = false
     wo.relativenumber = false
     wo.signcolumn = 'no'
-    if self.win == float_win then
-      -- The file name is the float's title. A float has no statusline unless
-      -- its local value is set.
-      wo.winbar = ''
-      wo.statusline = float_statusline()
-    else
-      -- Session file name on top. Window-local for this buffer only (like :setlocal),
-      -- so it goes away when the window shows another buffer.
-      wo.winbar = "%{%v:lua.require'partials.custom_plugins.agent'.winbar()%}"
-      -- Drop a local value left from the float (the global one applies).
-      wo.statusline = ''
-    end
-    self:scroll_to_end(self.win)
+    -- Session file name on top. Local to this buffer in this window, so it
+    -- goes away when the window shows another buffer.
+    wo.winbar = "%{%v:lua.require'partials.custom_plugins.agent'.winbar()%}"
   end
 
+  self:close_prompt()
   self:open_prompt()
   self:scroll_to_end(self.win)
 
   vim.api.nvim_tabpage_set_var(vim.api.nvim_win_get_tabpage(self.win), 'agent_session', self.session.key)
   vim.api.nvim_set_current_win(self.prompt_win)
+  update_laststatus()
 end
 
 --- Hide the chat: close the tab it created, or show the buffer it replaced.
 function Chat:close()
   self:close_prompt()
-  if self:is_open() and self.win == float_win then
-    float_win = nil
-    pcall(vim.api.nvim_win_close, self.win, true)
-  elseif self:is_open() then
+  if self:is_open() then
     local closed = self.created_tab and pcall(vim.api.nvim_win_close, self.win, false)
     if not closed then
       vim.api.nvim_win_call(self.win, function()
@@ -524,52 +331,16 @@ function Chat:close()
     end
   end
   self.win = nil
+  update_laststatus()
 end
 
---- Hide the chat when it is in the current tab, otherwise show it. The float
---- stays open while focus is in another window: from there, focus it instead.
+--- Hide the chat when it is in the current tab, otherwise show it.
 function Chat:toggle()
-  local in_this_tab = self:is_open() and vim.api.nvim_win_get_tabpage(self.win) == vim.api.nvim_get_current_tabpage()
-  local current = vim.api.nvim_get_current_win()
-  if in_this_tab and self.win == float_win and current ~= self.win and current ~= self.prompt_win then
-    self:open()
-  elseif in_this_tab then
+  if self:is_open() and vim.api.nvim_win_get_tabpage(self.win) == vim.api.nvim_get_current_tabpage() then
     self:close()
   else
     self:open()
   end
-end
-
---- Lowest top line that shows line `line` above the prompt float.
-local function topline_for(win, line)
-  -- text_height counts virtual lines below a line as part of the next line, so
-  -- the padding is never included here: aim for the rows above the float.
-  local rows = text_height(win) - prompt_rows()
-  -- First top line whose rows down to `line` (wrapped lines included) fit.
-  -- Every line takes at least one row, so it is at most `rows` lines up. Keep
-  -- the search that close: text height of far rows is costly (with
-  -- 'conceallevel' and 'wrap', treesitter parses every row it is asked about).
-  local low, high = math.max(0, line - rows), line - 1
-  while low < high do
-    local mid = math.floor((low + high) / 2)
-    if vim.api.nvim_win_text_height(win, { start_row = mid, end_row = line - 1 }).all <= rows then
-      high = mid
-    else
-      low = mid + 1
-    end
-  end
-  return low + 1
-end
-
---- Scroll the transcript window so line `line` is above the prompt float.
---- For the last line, the padding (blank virtual lines) fills the rows under it.
-function Chat:reveal_line(line)
-  local topline = topline_for(self.win, line)
-  vim.api.nvim_win_call(self.win, function()
-    if vim.fn.winsaveview().topline < topline then
-      vim.fn.winrestview({ topline = topline })
-    end
-  end)
 end
 
 --- Scroll the chat window to the end of the transcript and follow it (on
@@ -583,47 +354,14 @@ end
 --- Move to the last line and follow new text from now on, like `tail -f`.
 function Chat:scroll_to_end(win)
   self.follow = true
-  local last = vim.api.nvim_buf_line_count(self.buf)
-  vim.api.nvim_win_set_cursor(win, { last, 0 })
-  if win == self.win and self:is_open() and is_valid_win(self.prompt_win) then
-    self:reveal_line(last)
-  end
+  vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(self.buf), 0 })
 end
 
---- Is the transcript window at the end: cursor on the last line, and that
---- line above the prompt float?
-function Chat:at_end()
-  local last = vim.api.nvim_buf_line_count(self.buf)
-  if vim.api.nvim_win_get_cursor(self.win)[1] ~= last then
-    return false
-  end
-  if not is_valid_win(self.prompt_win) then
-    return true
-  end
-  return vim.fn.line('w0', self.win) >= topline_for(self.win, last)
-end
-
---- After the user scrolled or moved: follow new text only while at the end.
+--- After the user scrolled or moved: follow new text only while the cursor
+--- is on the last line.
 function Chat:update_follow()
   if self:is_open() then
-    self.follow = self:at_end()
-  end
-end
-
---- Neovim counts the rows under the prompt float as visible, so scrolling up a
---- little leaves the cursor there, and the next change would scroll it back
---- into view (CursorMoved). Move it to the last line above the float instead,
---- like Neovim does with a cursor that left the window.
-function Chat:cursor_above_prompt()
-  local win = self.win
-  local top = vim.fn.line('w0', win)
-  local rows = text_height(win) - prompt_rows()
-  local fit = vim.api.nvim_win_text_height(win, { start_row = top - 1, max_height = rows }).end_row + 1
-  if vim.api.nvim_win_text_height(win, { start_row = top - 1, end_row = fit - 1 }).all > rows then
-    fit = fit - 1 -- only partly above the float
-  end
-  if vim.api.nvim_win_get_cursor(win)[1] > math.max(fit, top) then
-    vim.api.nvim_win_set_cursor(win, { math.max(fit, top), 0 })
+    self.follow = vim.api.nvim_win_get_cursor(self.win)[1] == vim.api.nvim_buf_line_count(self.buf)
   end
 end
 
@@ -654,7 +392,6 @@ function Chat:modify(fn)
   vim.bo[self.buf].modifiable = true
   fn()
   vim.bo[self.buf].modifiable = false
-  self:update_padding()
   self:update_spinner()
   self:keep_following()
 end
@@ -671,8 +408,8 @@ local function new_stream(self, lines)
   return { converter = self.session.format.converter(), raw = '', lines = lines or 1 }
 end
 
--- Streamed text is written at most this often. Every buffer change costs a
--- treesitter reparse (and conceal), and chunks often come in bursts.
+-- Streamed text is written at most this often. Every buffer change costs work
+-- (redraw, LSP changes and highlighting), and chunks often come in bursts.
 local text_flush_ms = 50
 
 --- Append streamed text at the end of the transcript. Collected and written
@@ -1117,7 +854,7 @@ function Chat:set_keymaps()
     self:open()
     vim.cmd.startinsert({ bang = true })
   end)
-  -- Chat:open() focuses the prompt float (and opens it again if it was closed).
+  -- Chat:open() focuses the prompt (and opens it again if it was closed).
   bind(transcript, 'transcript', 'goto_prompt', function()
     self:open()
   end)

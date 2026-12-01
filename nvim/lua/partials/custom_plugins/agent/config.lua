@@ -37,10 +37,6 @@ local function claude(label, config_dir)
       -- the CLI (yes / don't ask again / no), through session/request_permission.
       claudeCode = { options = { allowedTools = M.safe_nvim_tools } },
     },
-    -- Command used by `:Agent native` to open the same session in the real CLI.
-    native = function(session)
-      return { 'claude', '--resume', session.id }
-    end,
   }
 end
 
@@ -48,15 +44,13 @@ M.defaults = {
   -- Where session transcripts are stored. Each profile gets its own folder in
   -- it, `<dir>/<profile name>`, unless the profile sets `dir`.
   dir = vim.fs.joinpath(vim.fn.stdpath('data'), 'agent-sessions'),
-  -- Format of new session files: 'markdown' (.md) or 'org' (.org). A profile
-  -- can set its own `format`. Existing files keep theirs (by extension).
-  format = 'markdown',
   -- Whether Org hides emphasis markers (`*b*` shown as `b`), like Org's
-  -- `org-hide-emphasis-markers`. Tables in org transcripts are aligned to what
-  -- is shown. nil = nvim-orgmode's setting when it is loaded, else false.
+  -- `org-hide-emphasis-markers`. Tables in transcripts (org files) are aligned
+  -- to what is shown. nil = nvim-orgmode's setting when it is loaded, else false.
   org_hide_emphasis_markers = nil,
   -- Profile used by `:Agent new` without arguments. nil = always ask.
   default_agent = nil,
+  -- Height of the prompt split under the transcript.
   prompt_height = 8,
   history_max = 500,
   -- LSP configs (names from vim.lsp.config) to start in every prompt buffer
@@ -65,17 +59,6 @@ M.defaults = {
   -- Useful for LSP-based completion (buffer words, paths). The plugin's own
   -- agent_lsp (@files, /commands) is always started, it isn't listed here.
   prompt_lsp = {},
-  -- :Agent log, the full read-only view of a session.
-  log = {
-    -- Tool output longer than this is cut (nil = never).
-    max_output_lines = 200,
-    -- Include the agent's stderr (debug output of the adapter).
-    stderr = false,
-  },
-  -- Where the chat opens:
-  --   'tab'    the current window, or a new tab when it shows a file
-  --   'float'  one big float over the editor, shared by all sessions (one shown at a time)
-  layout = 'tab',
   -- Largest size of a question float, as a fraction of the editor width and height.
   float = {
     -- Smallest size of a question float, so short questions get a readable float too.
@@ -83,8 +66,6 @@ M.defaults = {
     max_size = 0.5,
     -- Plan approval floats hold a whole plan, so they may grow larger.
     plan_max_size = 0.8,
-    -- Size of the chat float (layout = 'float'), border included.
-    chat = { width = 0.95, height = 0.95 },
   },
   -- Custom pickers. Each one is `function(items, opts, on_choice)`, like vim.ui.select.
   -- nil = use vim.ui.select.
@@ -126,6 +107,13 @@ M.defaults = {
     'XDG_CONFIG_DIRS',
     'XDG_DATA_DIRS',
   },
+  -- Programs whose shell commands can be allowed for the rest of a session:
+  -- the permission float gets "Yes, for this session: <program> commands".
+  -- Only a plain single command is allowed that way (nothing chained, piped,
+  -- substituted or redirected into a file), and the grant ends when the
+  -- session stops. docker can mount any folder, so only grant it for
+  -- sessions you watch.
+  session_commands = { 'docker' },
   -- Desktop notifications (notify-send). Set to false to disable them all.
   notify = {
     cmd = { 'notify-send', '--app-name=Neovim' },
@@ -155,16 +143,15 @@ M.defaults = {
       -- In insert mode, history keys fall through to the completion menu when it is open.
       history_prev = { n = '<Up>' },
       history_next = { n = '<Down>' },
-      -- The prompt is a float over the transcript, out of reach of window
-      -- moves; this jumps up to the transcript.
+      -- Up to the transcript (like <C-w>k).
       focus_transcript = { n = '<C-k>' },
     },
     transcript = {
       cancel = '<C-c>',
       close = 'q',
       focus_prompt = 'i',
-      -- Down to the prompt float, staying in normal mode (the way back is the
-      -- prompt's `focus_transcript`).
+      -- Down to the prompt, staying in normal mode, and opening it again if
+      -- it was closed (the way back is the prompt's `focus_transcript`).
       goto_prompt = '<C-j>',
     },
     -- Question float (permissions, ask_user, trust). Options can always be picked with 1-9.
@@ -190,8 +177,6 @@ M.defaults = {
     mode = '<leader>ap',
     config = '<leader>ao',
     history = '<leader>ah',
-    log = '<leader>al',
-    native = '<leader>aN',
     resume = '<leader>ar',
     sessions = '<leader>af',
     close = '<leader>az',
