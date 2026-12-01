@@ -1,12 +1,13 @@
--- Tables in session files, aligned as Org (and markdown formatters) align
--- them: every cell of a column padded to the widest one, so the `|` line up.
--- Widths are what the window shows. With 'conceallevel' set, markup is hidden
--- (`**b**` shows as `b`, a link as its text), so it isn't counted.
+-- Tables in session files (org) and plan floats (markdown), aligned as Org
+-- (and markdown formatters) align them: every cell of a column padded to the
+-- widest one, so the `|` line up. Widths are what the window shows. With
+-- 'conceallevel' set, markup is hidden (`**b**` shows as `b`, a link as its
+-- text), so it isn't counted.
 --
--- The agent writes tables row by row. The converters (format/markdown.lua,
--- format/md_to_org.lua) collect the rows of a table and write them through
--- M.format() once it ends; while it streams, their preview shows it aligned
--- so far.
+-- The agent writes tables row by row. The org converter (format/md_to_org.lua)
+-- collects the rows of a table and writes them through M.format() once it
+-- ends; while it streams, its preview shows it aligned so far. markdown.lua
+-- aligns the tables of a whole plan at once.
 
 local config = require('partials.custom_plugins.agent.config')
 

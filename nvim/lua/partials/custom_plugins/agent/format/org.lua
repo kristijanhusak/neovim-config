@@ -1,4 +1,4 @@
--- Org session files. Same interface as format/markdown.lua (see format/init.lua).
+-- Org session files: the session file format (interface in format/init.lua).
 --
 --   #+agent: claude                  (metadata as #+keyword: lines)
 --   #+session_id: ...

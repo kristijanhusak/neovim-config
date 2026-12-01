@@ -3,7 +3,7 @@
 
 local config = require('partials.custom_plugins.agent.config')
 local diffs = require('partials.custom_plugins.agent.diff')
-local markdown = require('partials.custom_plugins.agent.format.markdown')
+local markdown = require('partials.custom_plugins.agent.markdown')
 local question = require('partials.custom_plugins.agent.question')
 
 local M = {}
@@ -20,9 +20,9 @@ local function is_plan_request(tool_call)
     or tool_call.title == 'Ready to code?'
 end
 
---- The plan block at the top of the transcript as text, without its header
---- (and the quote marks in markdown). For a resumed session, whose last plan
---- isn't in memory. Returns text and filetype, or nil.
+--- The plan block at the top of the transcript as text, without its header.
+--- For a resumed session, whose last plan isn't in memory. Returns text and
+--- filetype, or nil.
 local function transcript_plan(session)
   local line = session.chat:top_plan_line()
   if not line then
@@ -30,11 +30,6 @@ local function transcript_plan(session)
   end
   local rest = vim.api.nvim_buf_get_lines(session.chat.buf, line - 1, -1, false)
   local lines = vim.list_slice(rest, 2, session.format.plan_length(rest))
-  if session.format.filetype == 'markdown' then
-    lines = vim.tbl_map(function(text)
-      return (text:gsub('^>%s?', ''))
-    end, lines)
-  end
   local text = vim.trim(table.concat(lines, '\n'))
   return text ~= '' and text or nil, session.format.filetype
 end
@@ -117,12 +112,31 @@ local function record_plan(session, plan)
   return chat:set_top_plan(fmt.plan_block(plan, info))
 end
 
+--- Program of a shell request that can be allowed for the rest of the
+--- session (`config.session_commands`), nil for any other request. Only a
+--- plain single command counts: `docker ps -a` (also with `2>&1`), not
+--- `docker ps; curl …`, `docker $(…)`, `docker … > file` or several lines, so
+--- a grant never lets another program run along. Never a command marked to
+--- run unsandboxed (only seen with Claude's sandbox on).
+local function session_program(tool_call)
+  local input = tool_call.rawInput
+  local command = type(input) == 'table' and input.command
+  if type(command) ~= 'string' or is_unsandboxed(tool_call) then
+    return nil
+  end
+  -- stderr into stdout redirects nothing to a file.
+  command = vim.trim((command:gsub('%s2>&1%f[%s%z]', ' ')))
+  if command:find('[;&|`<>\n\r]') or command:find('$(', 1, true) then
+    return nil
+  end
+  local program = command:match('^(%S+)')
+  return vim.tbl_contains(config.options.session_commands or {}, program) and program or nil
+end
+
 --- Write the decision into the transcript. For a plan, say where the plan is.
-local function record(session, tool_call, option, has_plan)
-  local decision = option and option.name or 'Cancelled'
+local function record(session, tool_call, decision, has_plan)
   local suffix = has_plan and ' (plan at the top)' or ''
   session.chat:append_block(session.format.decision(decision, title_of(tool_call), suffix))
-  session.log:note(('> **%s** · %s'):format(decision, title_of(tool_call)))
 end
 
 --- An allowed call of one of our own tools (open_file, show_diff) already got
@@ -150,12 +164,35 @@ function M.ask(session, params, respond)
     context, filetype = context_for(tool_call)
   end
 
+  local allow_once = nil
+  for _, option in ipairs(options) do
+    if option.kind == 'allow_once' then
+      allow_once = option
+      break
+    end
+  end
+
+  -- Allowed for the session already: answer without asking.
+  local program = not plan_request and allow_once and session_program(tool_call)
+  if program and session.command_grants and session.command_grants[program] then
+    respond({ outcome = { outcome = 'selected', optionId = allow_once.optionId } })
+    record(session, tool_call, ('%s (%s allowed for this session)'):format(allow_once.name, program))
+    return
+  end
+
+  -- The float's choices: the agent's options, and after "Yes" the session
+  -- grant when the command qualifies. `picks[i]` is what choice i answers.
   local reject_index = nil
-  local choices = {}
-  for index, option in ipairs(options) do
+  local choices, picks = {}, {}
+  for _, option in ipairs(options) do
     table.insert(choices, { label = option.name, icon = icons[option.kind] })
+    table.insert(picks, { option = option })
     if option.kind == 'reject_once' and not reject_index then
-      reject_index = index
+      reject_index = #choices
+    end
+    if option == allow_once and program then
+      table.insert(choices, { label = ('Yes, for this session: %s commands'):format(program), icon = '✓' })
+      table.insert(picks, { option = option, grant = program })
     end
   end
 
@@ -185,14 +222,20 @@ function M.ask(session, params, respond)
     must_read = not plan_request,
   }, function(result)
     session:set_waiting(false)
-    local option = result and options[result.index]
+    local pick = result and result.index and picks[result.index]
+    local option = pick and pick.option
+    if pick and pick.grant then
+      session.command_grants = session.command_grants or {}
+      session.command_grants[pick.grant] = true
+    end
     if option then
       remember_approval(session, tool_call, option)
       respond({ outcome = { outcome = 'selected', optionId = option.optionId } })
     else
       respond({ outcome = { outcome = 'cancelled' } })
     end
-    record(session, tool_call, option, plan_request and session.chat:top_plan_line() ~= nil)
+    local decision = pick and choices[result.index].label or 'Cancelled'
+    record(session, tool_call, decision, plan_request and session.chat:top_plan_line() ~= nil)
   end)
 end
 
