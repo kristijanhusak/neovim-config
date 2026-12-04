@@ -108,12 +108,30 @@ local function update_laststatus()
   end
 end
 
+--- The tab of the last TabEnter.
+local entered_tab = vim.api.nvim_get_current_tabpage()
+
 local laststatus_group = vim.api.nvim_create_augroup('kris_agent_chat_laststatus', { clear = true })
 -- Entering a tab or window, or showing a buffer: right away, so the tab is
 -- drawn with the right value.
-vim.api.nvim_create_autocmd({ 'TabEnter', 'WinEnter', 'BufWinEnter' }, {
+vim.api.nvim_create_autocmd('TabEnter', {
   group = laststatus_group,
-  callback = update_laststatus,
+  callback = function()
+    entered_tab = vim.api.nvim_get_current_tabpage()
+    update_laststatus()
+  end,
+})
+-- Not while switching tabs: Neovim fires WinEnter before it fits the new
+-- tab's layout to 'laststatus'. Changing the option then shifts that tab's
+-- windows by the global statusline's row, once per switch, until a statusline
+-- falls off the screen and Neovim aborts. TabEnter comes once the layout fits.
+vim.api.nvim_create_autocmd({ 'WinEnter', 'BufWinEnter' }, {
+  group = laststatus_group,
+  callback = function()
+    if vim.api.nvim_get_current_tabpage() == entered_tab then
+      update_laststatus()
+    end
+  end,
 })
 -- A window closes or a buffer leaves one: once it is gone.
 vim.api.nvim_create_autocmd({ 'WinClosed', 'BufWinLeave' }, {
