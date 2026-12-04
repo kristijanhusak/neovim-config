@@ -56,6 +56,6 @@ return {
       end,
     })
 
-    vim.api.nvim_create_user_command('BlameToggle', ':Gitsigns blame<CR>')
+    vim.api.nvim_create_user_command('BlameToggle', ':Gitsigns blame<CR>', {})
   end,
 }
