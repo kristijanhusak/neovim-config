@@ -11,6 +11,7 @@ return {
       return not vim.tbl_contains({ 'robots', 'jsonc', 'fusion', 'blueprint' }, parser)
     end, require('nvim-treesitter').get_available(2))
     require('nvim-treesitter').install(valid_parsers)
+    local is_nighly = vim.fn.has('nvim-0.13') > 0
     vim.api.nvim_create_autocmd('FileType', {
       pattern = '*',
       group = vim.api.nvim_create_augroup('nvim-treesitter-fts', { clear = true }),
@@ -18,7 +19,11 @@ return {
         local parser = vim.treesitter.get_parser(args.buf)
         if parser then
           vim.treesitter.start(args.buf)
-          vim.opt.foldexpr = vim.treesitter.foldexpr
+          if is_nighly then
+            vim.opt.foldexpr = vim.treesitter.foldexpr
+          else
+            vim.opt.foldexpr = 'v:lua.vim.treesitter.foldexpr()'
+          end
         end
       end,
     })
@@ -49,10 +54,13 @@ return {
 
     -- Move
     vim.keymap.set({ 'n', 'x', 'o' }, ']]', function()
-      require('nvim-treesitter-textobjects.move').goto_next_start({'@function.outer', '@class.outer'}, 'textobjects')
+      require('nvim-treesitter-textobjects.move').goto_next_start({ '@function.outer', '@class.outer' }, 'textobjects')
     end)
     vim.keymap.set({ 'n', 'x', 'o' }, '[[', function()
-      require('nvim-treesitter-textobjects.move').goto_previous_start({'@function.outer', '@class.outer'}, 'textobjects')
+      require('nvim-treesitter-textobjects.move').goto_previous_start(
+        { '@function.outer', '@class.outer' },
+        'textobjects'
+      )
     end)
     vim.keymap.set({ 'n', 'x', 'o' }, ']a', function()
       require('nvim-treesitter-textobjects.move').goto_next_start('@parameter.inner', 'textobjects')

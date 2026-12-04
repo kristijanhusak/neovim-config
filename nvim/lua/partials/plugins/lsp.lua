@@ -394,7 +394,11 @@ function setup.attach_to_buffer(client, bufnr)
   vim.opt.foldmethod = 'expr'
   vim.opt.foldtext = ''
   if client:supports_method('textDocument/foldingRange') then
-    vim.opt.foldexpr = vim.lsp.foldexpr
+    if vim.fn.has('nvim-0.13') == 0 then
+      vim.opt.foldexpr = 'v:lua.vim.lsp.foldexpr()'
+    else
+      vim.opt.foldexpr = vim.lsp.foldexpr
+    end
   end
   setup.mappings()
 end
