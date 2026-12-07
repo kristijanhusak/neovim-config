@@ -5,7 +5,7 @@ center = [ "submap", "lock_keys" ]
 end = [
     "exchange_rates",
     "weather",
-    "group:g1",
+    "sysmon",
     "group:g2",
     "battery",
     "volume",
@@ -28,16 +28,11 @@ thickness = 30
 widget_spacing = 12
 
     [[bar.default.capsule_group]]
+    accordion = false
+    accordion_direction = "end"
+    border_width = 1.0
     enabled = true
-    fill = "surface_variant"
-    id = "g1"
-    members = [ "ram", "cpu", "sysmon" ]
-    opacity = 1.0
-    padding = 6.0
-
-    [[bar.default.capsule_group]]
-    enabled = true
-    fill = "surface_variant"
+    fill = "surface_container"
     id = "g2"
     members = [ "network", "bluetooth" ]
     opacity = 1.0
@@ -50,6 +45,9 @@ enabled = true
     name = "Org calendar"
     path = "~/.local/share/calendars"
     type = "vdir"
+
+[control_center.media]
+show_visualizer = false
 
 [desktop_widgets]
 enabled = false
