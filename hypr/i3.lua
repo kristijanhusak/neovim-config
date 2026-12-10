@@ -578,6 +578,23 @@ local function neighbor(leaf, direction)
   end
 end
 
+---Focuses `window` from `leaf`. When `leaf` is maximized (or also fullscreen,
+---for `max_mode` 2) the state is handed straight to `window` instead of
+---restoring the layout first, only for this focus change.
+local function focus_from(leaf, window, max_mode)
+  local mode = leaf.window.fullscreen
+
+  if mode == 0 or mode > max_mode then
+    hl.dispatch(hl.dsp.focus({ window = window }))
+    return
+  end
+
+  local previous = hl.get_config('misc.on_focus_under_fullscreen')
+  hl.config({ misc = { on_focus_under_fullscreen = 1 } })
+  hl.dispatch(hl.dsp.focus({ window = window }))
+  hl.config({ misc = { on_focus_under_fullscreen = previous } })
+end
+
 local function focus(leaf, direction)
   local group = tab_group(leaf)
 
@@ -596,19 +613,52 @@ local function focus(leaf, direction)
     return
   end
 
-  local target = most_recent_leaf(sibling)
+  focus_from(leaf, most_recent_leaf(sibling).window, 1)
+end
 
-  if leaf.window.fullscreen ~= 1 then
-    hl.dispatch(hl.dsp.focus({ window = target.window }))
+---Steps through the workspace's tiles in tree order, tabs included, wrapping
+---around at the ends. `delta` is 1 for the next window and -1 for the previous.
+local function cycle(leaf, delta)
+  -- Floating windows aren't in the tree, leave them to Hyprland's own cycling.
+  if not leaf then
+    if delta > 0 then
+      hl.dispatch(hl.dsp.window.cycle_next())
+    end
+
     return
   end
 
-  -- Hand the maximized state straight to the newly focused window instead of
-  -- restoring the layout first, only for this focus change.
-  local previous = hl.get_config('misc.on_focus_under_fullscreen')
-  hl.config({ misc = { on_focus_under_fullscreen = 1 } })
-  hl.dispatch(hl.dsp.focus({ window = target.window }))
-  hl.config({ misc = { on_focus_under_fullscreen = previous } })
+  local group = tab_group(leaf)
+
+  if group then
+    local index = group.current_index + delta
+
+    if index >= 1 and index <= group.size then
+      hl.dispatch(delta > 0 and hl.dsp.group.next() or hl.dsp.group.prev())
+      return
+    end
+  end
+
+  local list = {}
+  local current = 1
+
+  each_leaf(root_of(leaf), function(other)
+    table.insert(list, other)
+
+    if other == leaf then
+      current = #list
+    end
+  end)
+
+  local target = list[(current - 1 + delta) % #list + 1]
+
+  if target ~= leaf then
+    focus_from(leaf, target.window, 2)
+  elseif group then
+    -- The group is the only tile, so wrap around within its tabs.
+    local index = delta > 0 and 1 or group.size
+    hl.dispatch(hl.dsp.group.active({ index = index, window = leaf.window }))
+  end
 end
 
 local function move(leaf, direction)
@@ -835,6 +885,13 @@ local COMMANDS = {
       end
     end
   end,
+  cycle = function(leaf, arg)
+    local delta = ({ next = 1, prev = -1 })[arg]
+
+    return delta and function()
+      cycle(leaf, delta)
+    end
+  end,
   fit = function(_, arg, root)
     return arg == 'all' and function()
       if root then
@@ -845,7 +902,7 @@ local COMMANDS = {
 }
 
 local USAGE =
-  'i3: expected "focus|move|resize <left|right|up|down>", "split <vertical|horizontal|toggle>", "layout <tabbed|stacking|toggle split>", or "fit all"'
+  'i3: expected "focus|move|resize <left|right|up|down>", "split <vertical|horizontal|toggle>", "layout <tabbed|stacking|toggle split>", "cycle <next|prev>", or "fit all"'
 
 local function layout_msg(ctx, msg)
   local command, arg = msg:match('^(%S+)%s*(.-)%s*$')
