@@ -1,7 +1,3 @@
-if not vim.g.builtin_autocompletion then
-  return
-end
-
 local utils = require('partials.utils')
 local augroup = vim.api.nvim_create_augroup('custom_lsp_completion', { clear = true })
 local icons = utils.lsp_kind_icons()

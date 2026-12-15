@@ -32,10 +32,7 @@ require('partials.custom_plugins.agent').setup({
   -- the plugin's own agent_lsp (/commands and @files, so no filepaths_ls here:
   -- it only duplicated the @ paths). org-lsp highlights and conceals the
   -- markup of the (org) prompts.
-  prompt_lsp = vim.list_extend(
-    vim.g.builtin_autocompletion and { 'buffer_lsp' } or {},
-    vim.g.enable_org_lsp and { 'org_lsp' } or {}
-  ),
+  prompt_lsp = vim.list_extend({ 'buffer_lsp' }, vim.g.enable_org_lsp and { 'org_lsp' } or {}),
   pickers = {
     resume = pick,
     sessions = pick,

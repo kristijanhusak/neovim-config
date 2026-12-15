@@ -117,13 +117,8 @@ lsp.config = function()
     automatic_enable = { exclude = { 'copilot' } },
   })
 
-  if vim.g.builtin_autocompletion then
-    vim.lsp.enable('filepaths_ls')
-  end
-
-  if vim.g.builtin_autocompletion then
-    vim.lsp.enable('buffer_lsp')
-  end
+  vim.lsp.enable('filepaths_ls')
+  vim.lsp.enable('buffer_lsp')
 
   return lsp
 end

@@ -1,4 +1,3 @@
-vim.g.builtin_autocompletion = true
 vim.g.enable_org_lsp = true
 
 require('partials.abbreviations')
