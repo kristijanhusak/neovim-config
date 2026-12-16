@@ -415,7 +415,7 @@ end
 --- and line info (the session file name is in the winbar). Nothing about the buffer itself.
 local function statusline_agent(win_id)
   local winwidth = vim.api.nvim_win_get_width(win_id)
-  local agent_plugin = require('partials.custom_plugins.agent')
+  local agent_plugin = require('acp_agent')
   local agent = agent_plugin.statusline_parts()
   local cwd = agent_plugin.session_cwd() or vim.fn.getcwd()
   local branch = folder_branch(cwd)
