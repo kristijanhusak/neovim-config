@@ -102,6 +102,7 @@ lsp.config = function()
       'clangd',
       'docker_compose_language_service',
       'dockerls',
+      'eslint',
       'gopls',
       'intelephense',
       'lua_ls',
@@ -117,6 +118,7 @@ lsp.config = function()
     automatic_enable = { exclude = { 'copilot' } },
   })
 
+  vim.lsp.enable('stylua')
   vim.lsp.enable('filepaths_ls')
   vim.lsp.enable('buffer_lsp')
 
@@ -301,33 +303,6 @@ function setup.servers()
       },
     },
   })
-
-  local null_ls = require('null-ls')
-  null_ls.setup({
-    sources = {
-      -- Code actions
-      require('none-ls.code_actions.eslint_d').with({
-        cwd = function()
-          return vim.fn.getcwd()
-        end,
-      }),
-
-      -- Diagnostics
-      require('none-ls.diagnostics.eslint_d').with({
-        cwd = function()
-          return vim.fn.getcwd()
-        end,
-      }),
-
-      -- Formatters
-      require('none-ls.formatting.eslint_d').with({
-        cwd = function()
-          return vim.fn.getcwd()
-        end,
-      }),
-      null_ls.builtins.formatting.stylua,
-    },
-  })
 end
 
 local function refresh_diagnostics(event)
@@ -401,8 +376,6 @@ end
 return {
   'neovim/nvim-lspconfig',
   dependencies = {
-    'nvimtools/none-ls.nvim',
-    'nvimtools/none-ls-extras.nvim',
     'SmiteshP/nvim-navic',
     'williamboman/mason.nvim',
     'williamboman/mason-lspconfig.nvim',
