@@ -1,6 +1,6 @@
 {
   "block": {
-    "prefix" : ["block"],
+    "prefix" : ["bs"],
     "body": [
       "#+begin_src ${1:language}",
       "$0",
@@ -28,11 +28,11 @@
     ]
   },
   "quote": {
-    "prefix": ["q>"],
+    "prefix": ["bq"],
     "body": [
       "#+begin_quote",
       "${0}",
-      "#+end_quote",
+      "#+end_quote"
     ]
   }
 }
