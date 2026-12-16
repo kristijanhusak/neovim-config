@@ -260,15 +260,29 @@ function setup.servers()
     },
   })
 
+  local lua_library = {
+    vim.env.VIMRUNTIME,
+    '${3rd}/luv/library',
+    '/usr/share/hypr/stubs',
+    vim.fn.expand('~/.config/hypr'),
+  }
+  vim.list_extend(lua_library, vim.fn.glob(vim.fn.stdpath('data') .. '/site/pack/*/opt/*', false, true))
+
   vim.lsp.config('lua_ls', {
     settings = {
       Lua = {
+        runtime = {
+          version = 'LuaJIT',
+          path = { 'lua/?.lua', 'lua/?/init.lua' },
+          pathStrict = true,
+        },
         diagnostics = {
           globals = { 'vim', 'Snacks', 'hl' },
         },
         workspace = {
           checkThirdParty = 'Disable',
           ignoreDir = { '.git' },
+          library = lua_library,
         },
         telemetry = {
           enable = false,
@@ -286,20 +300,6 @@ function setup.servers()
         sourcemap = {
           enabled = false,
         },
-      },
-    },
-  })
-
-  require('lazydev').setup({
-    library = {
-      {
-        path = '${3rd}/luv/library',
-      },
-      {
-        path = '/usr/share/hypr/stubs',
-      },
-      {
-        path = '~/.config/hypr',
       },
     },
   })
@@ -379,7 +379,6 @@ return {
     'SmiteshP/nvim-navic',
     'williamboman/mason.nvim',
     'williamboman/mason-lspconfig.nvim',
-    'folke/lazydev.nvim',
     'antonk52/filepaths_ls.nvim',
   },
   event = 'VeryLazy',

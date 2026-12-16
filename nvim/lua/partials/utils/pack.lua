@@ -34,10 +34,6 @@ local install_plugins = {}
 local load_on_start_plugins = {}
 ---@type PackOpts[]
 local lazy_load_on_start_plugins = {}
---- Loaded plugins that are not yet added to the lazydev workspace
----@type string[]
-local lazydev_pending = {}
-local lazydev_loaded = false
 
 -- Builtin FileType groups that source ftplugin/indent/syntax files from the runtimepath
 local builtin_filetype_groups = { filetypeplugin = true, filetypeindent = true, syntaxset = true }
@@ -107,19 +103,6 @@ end
 ---@param b PackOpts
 local function by_priority(a, b)
   return (a.priority or 0) > (b.priority or 0)
-end
-
----@param name string
-local function add_to_lazydev(name)
-  table.insert(lazydev_pending, name)
-  if not lazydev_loaded then
-    return
-  end
-  local ok, workspace = pcall(require, 'lazydev.workspace')
-  if ok then
-    workspace.global():add(lazydev_pending)
-    lazydev_pending = {}
-  end
 end
 
 ---@return table<integer, true>
@@ -228,11 +211,6 @@ function M.load_plugin(opts)
 
   vim.cmd.packadd(plugin.name)
   source_after_plugin(plugin)
-
-  if plugin.name == 'lazydev.nvim' then
-    lazydev_loaded = true
-  end
-  add_to_lazydev(plugin.name)
 
   if plugin.config then
     plugin.config(plugin)
