@@ -1,6 +1,8 @@
 local methods = vim.lsp.protocol.Methods
 local icons = require('partials.utils').lsp_kind_icons()
 local buf_cache = {}
+-- vim.uri on Neovim 0.14, the deprecated vim.uri_* functions before it.
+local uri_to_buf = require('vim.uri').to_buf or vim.uri_to_bufnr
 
 local enable_fuzzy = vim.list_contains(vim.opt.completeopt:get(), 'fuzzy')
 
@@ -121,7 +123,7 @@ local function omni_candidates(base)
 end
 
 local function buffer_results(params)
-  local bufnr = vim.uri_to_bufnr(params.textDocument.uri)
+  local bufnr = uri_to_buf(params.textDocument.uri)
   local line = vim.api.nvim_buf_get_lines(bufnr, params.position.line, params.position.line + 1, false)[1] or ''
   line = line:sub(1, params.position.character)
 

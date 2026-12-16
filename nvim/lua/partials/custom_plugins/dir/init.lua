@@ -35,7 +35,7 @@ end
 local function setup()
   global_mappings()
   if not cwd then
-    cwd = vim.fn.getcwd(-1, -1, -1)
+    cwd = vim.fn.getcwd(-1, -1)
   end
 end
 
