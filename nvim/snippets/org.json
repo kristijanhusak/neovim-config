@@ -26,5 +26,13 @@
       ":CUSTOM_ID: ${0}",
       ":END:"
     ]
+  },
+  "quote": {
+    "prefix": ["q>"],
+    "body": [
+      "#+begin_quote",
+      "${0}",
+      "#+end_quote",
+    ]
   }
 }
