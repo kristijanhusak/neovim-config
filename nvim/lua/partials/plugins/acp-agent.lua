@@ -10,8 +10,6 @@ return {
       global_statusline = true,
       -- Session files, one folder per profile: ~/code/agents/claude, ~/code/agents/claude-work
       dir = '~/code/agents',
-      -- As in ~/.config/org-lsp/config.toml, so tables line up as org-lsp shows them.
-      org = { hide_emphasis_markers = true },
       agents = {
         claude = profiles.claude({ label = 'personal', config_dir = '~/.claude' }),
         ['claude-work'] = profiles.claude({ label = 'work', config_dir = '~/.claude-work' }),

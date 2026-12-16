@@ -5,6 +5,7 @@ org_default_notes_file = "~/orgfiles/refile.org"
 org_directory = "~/orgfiles"
 org_log_into_drawer = true
 org_complete_tags_always_offer_all_agenda_tags= true
+org_pretty_entities_include_sub_superscripts = false
 org_hide_emphasis_markers = true
 org_pretty_entities = true
 org_startup_indented = true
