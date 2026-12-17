@@ -260,6 +260,21 @@ function setup.servers()
     },
   })
 
+  -- Use the directory of the nearest ESLint config as the root (handles monorepos with a
+  -- top-level config), falling back to lspconfig's lockfile-based detection.
+  local default_eslint_root_dir = vim.lsp.config.eslint.root_dir
+  vim.lsp.config('eslint', {
+    root_dir = function(bufnr, on_dir)
+      local root = vim.fs.root(bufnr, function(name)
+        return name:match('^%.eslintrc') or name:match('^eslint%.config%.')
+      end)
+      if root then
+        return on_dir(root)
+      end
+      return default_eslint_root_dir(bufnr, on_dir)
+    end,
+  })
+
   local lua_library = {
     vim.env.VIMRUNTIME,
     '${3rd}/luv/library',
